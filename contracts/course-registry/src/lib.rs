@@ -279,8 +279,8 @@ impl CourseRegistry {
     }
 
     /// Unenrolls a learner from a course, removing their progress record.
-    /// Only callable by the learner. Panics if the course is already
-    /// completed (progress >= total_modules).
+    /// Only callable by the learner. Panics if the learner is not enrolled
+    /// or if the course is already completed (progress >= total_modules).
     ///
     /// Removes the `DataKey::Progress(learner, id)` slot from persistent
     /// storage so the learner stops paying storage rent. Emits
@@ -288,6 +288,7 @@ impl CourseRegistry {
     ///
     /// # Panics
     /// * `"Course not found"` — the course ID does not exist.
+    /// * `"Not enrolled"` — the learner has no progress record for this course.
     /// * `"Already completed"` — the learner's progress equals or exceeds
     ///   the course's total_modules; completion is irreversible.
     pub fn unenroll(env: Env, learner: Address, id: u32) {
@@ -299,17 +300,23 @@ impl CourseRegistry {
             .get(&DataKey::Course(id))
             .expect("Course not found");
 
+        let progress_key = DataKey::Progress(learner.clone(), id);
+        assert!(
+            env.storage().persistent().has(&progress_key),
+            "Not enrolled"
+        );
+
         let progress: u32 = env
             .storage()
             .persistent()
-            .get(&DataKey::Progress(learner.clone(), id))
+            .get(&progress_key)
             .unwrap_or(0);
 
         assert!(progress < course.total_modules, "Already completed");
 
         env.storage()
             .persistent()
-            .remove(&DataKey::Progress(learner.clone(), id));
+            .remove(&progress_key);
 
         Unenrolled {
             learner,

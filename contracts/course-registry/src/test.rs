@@ -323,7 +323,8 @@ fn test_unenroll_success() {
 }
 
 #[test]
-fn test_unenroll_double_succeeds() {
+#[should_panic(expected = "Not enrolled")]
+fn test_unenroll_double_panics() {
     let (env, client) = setup();
     let (_, _, id) = setup_with_course(&env, &client);
     let learner = Address::generate(&env);
@@ -331,10 +332,8 @@ fn test_unenroll_double_succeeds() {
     client.enroll(&learner, &id);
     client.unenroll(&learner, &id);
 
-    // Second unenroll: progress defaults to 0, which is < total_modules,
-    // so the call succeeds as a no-op.
+    // Second unenroll must panic — the learner is no longer enrolled
     client.unenroll(&learner, &id);
-    assert!(!client.is_enrolled(&learner, &id));
 }
 
 #[test]
@@ -395,6 +394,17 @@ fn test_unenroll_nonexistent_course_panics() {
 
     client.initialize(&admin);
     client.unenroll(&learner, &99);
+}
+
+#[test]
+#[should_panic(expected = "Not enrolled")]
+fn test_unenroll_not_enrolled_panics() {
+    let (env, client) = setup();
+    let (_, _, id) = setup_with_course(&env, &client);
+    let learner = Address::generate(&env);
+
+    // Learner never enrolled — must panic
+    client.unenroll(&learner, &id);
 }
 
 // ── is_enrolled (Issue #17) ──────────────────────────────────────────────────
