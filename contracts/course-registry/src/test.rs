@@ -363,8 +363,8 @@ fn test_unenroll_emits_event() {
     client.enroll(&learner, &id);
     client.unenroll(&learner, &id);
 
-    // One Unenrolled event must have been emitted
-    assert_eq!(env.events().all().len(), 1);
+    // One CourseCreated (from setup) + one Unenrolled = 2
+    assert_eq!(env.events().all().len(), 2);
 }
 
 #[test]
