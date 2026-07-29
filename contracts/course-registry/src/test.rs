@@ -306,6 +306,144 @@ fn test_multiple_courses() {
     assert_ne!(retrieved_course1.instructor, retrieved_course2.instructor);
 }
 
+// ── unenroll (Issue #17) ──────────────────────────────────────────────────────
+
+#[test]
+fn test_unenroll_success() {
+    let (env, client) = setup();
+    let (_, _, id) = setup_with_course(&env, &client);
+    let learner = Address::generate(&env);
+
+    client.enroll(&learner, &id);
+    client.unenroll(&learner, &id);
+
+    // Progress record must be removed from storage
+    assert_eq!(client.get_progress(&learner, &id), 0);
+    assert!(!client.is_enrolled(&learner, &id));
+}
+
+#[test]
+fn test_unenroll_double_succeeds() {
+    let (env, client) = setup();
+    let (_, _, id) = setup_with_course(&env, &client);
+    let learner = Address::generate(&env);
+
+    client.enroll(&learner, &id);
+    client.unenroll(&learner, &id);
+
+    // Second unenroll: progress defaults to 0, which is < total_modules,
+    // so the call succeeds as a no-op.
+    client.unenroll(&learner, &id);
+    assert!(!client.is_enrolled(&learner, &id));
+}
+
+#[test]
+#[should_panic(expected = "Already completed")]
+fn test_unenroll_completed_course_panics() {
+    let (env, client) = setup();
+    let (admin, _, id) = setup_with_course(&env, &client);
+    let learner = Address::generate(&env);
+
+    client.enroll(&learner, &id);
+
+    // Complete all modules via admin
+    for _ in 0..5 {
+        client.complete_module(&admin, &learner, &id);
+    }
+
+    // Unenrolling from a completed course must panic
+    client.unenroll(&learner, &id);
+}
+
+#[test]
+fn test_unenroll_emits_event() {
+    let (env, client) = setup();
+    let (_, _, id) = setup_with_course(&env, &client);
+    let learner = Address::generate(&env);
+
+    client.enroll(&learner, &id);
+    client.unenroll(&learner, &id);
+
+    // One Unenrolled event must have been emitted
+    assert_eq!(env.events().all().len(), 1);
+}
+
+#[test]
+fn test_unenroll_removes_storage_slot() {
+    let (env, client) = setup();
+    let (_, _, id) = setup_with_course(&env, &client);
+    let learner = Address::generate(&env);
+
+    client.enroll(&learner, &id);
+    client.unenroll(&learner, &id);
+
+    // Verify the Progress key no longer exists in storage
+    let has_progress = env.as_contract(&client.address, || {
+        env.storage()
+            .persistent()
+            .has(&DataKey::Progress(learner.clone(), id))
+    });
+    assert!(!has_progress);
+}
+
+#[test]
+#[should_panic(expected = "Course not found")]
+fn test_unenroll_nonexistent_course_panics() {
+    let (env, client) = setup();
+    let admin = Address::generate(&env);
+    let learner = Address::generate(&env);
+
+    client.initialize(&admin);
+    client.unenroll(&learner, &99);
+}
+
+// ── is_enrolled (Issue #17) ──────────────────────────────────────────────────
+
+#[test]
+fn test_is_enrolled_returns_true_after_enroll() {
+    let (env, client) = setup();
+    let (_, _, id) = setup_with_course(&env, &client);
+    let learner = Address::generate(&env);
+
+    client.enroll(&learner, &id);
+    assert!(client.is_enrolled(&learner, &id));
+}
+
+#[test]
+fn test_is_enrolled_returns_false_for_non_enrolled() {
+    let (env, client) = setup();
+    let (_, _, id) = setup_with_course(&env, &client);
+    let learner = Address::generate(&env);
+
+    // Learner never enrolled
+    assert!(!client.is_enrolled(&learner, &id));
+}
+
+#[test]
+fn test_is_enrolled_returns_false_after_unenroll() {
+    let (env, client) = setup();
+    let (_, _, id) = setup_with_course(&env, &client);
+    let learner = Address::generate(&env);
+
+    client.enroll(&learner, &id);
+    assert!(client.is_enrolled(&learner, &id));
+
+    client.unenroll(&learner, &id);
+    assert!(!client.is_enrolled(&learner, &id));
+}
+
+#[test]
+fn test_is_enrolled_nonexistent_course_returns_false() {
+    let (env, client) = setup();
+    let admin = Address::generate(&env);
+    let learner = Address::generate(&env);
+
+    client.initialize(&admin);
+
+    // Course 99 doesn't exist, but is_enrolled just checks Progress key
+    assert!(!client.is_enrolled(&learner, &99));
+}
+
 // ── get_progress ─────────────────────────────────────────────────────────────
 
 #[test]
