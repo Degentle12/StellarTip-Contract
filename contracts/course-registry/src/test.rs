@@ -415,8 +415,8 @@ fn test_enroll_many_emits_events() {
     let learners = vec![&env, learner_a, learner_b];
     client.enroll_many(&admin, &learners, &id);
 
-    // One Enrolled event per learner
-    assert_eq!(env.events().all().len(), 2);
+    // One CourseCreated event from setup_with_course + two Enrolled events
+    assert_eq!(env.events().all().len(), 3);
 }
 
 #[test]
