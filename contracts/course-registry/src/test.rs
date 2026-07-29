@@ -2,7 +2,7 @@
 
 use soroban_sdk::{
     testutils::{Address as _, Events},
-    Address, BytesN, Env,
+    vec, Address, BytesN, Env,
 };
 
 use crate::{CourseRegistry, CourseRegistryClient, DataKey};
@@ -304,6 +304,136 @@ fn test_multiple_courses() {
     assert_eq!(retrieved_course2.instructor, instructor2);
     assert_eq!(retrieved_course2.total_modules, 7);
     assert_ne!(retrieved_course1.instructor, retrieved_course2.instructor);
+}
+
+// ── enroll_many (Issue #31) ───────────────────────────────────────────────────
+
+#[test]
+fn test_enroll_many_success() {
+    let (env, client) = setup();
+    let (admin, _, id) = setup_with_course(&env, &client);
+
+    let learner_a = Address::generate(&env);
+    let learner_b = Address::generate(&env);
+    let learner_c = Address::generate(&env);
+
+    let learners = vec![&env, learner_a.clone(), learner_b.clone(), learner_c.clone()];
+    let results = client.enroll_many(&admin, &learners, &id);
+
+    // All three should succeed
+    assert_eq!(results.len(), 3);
+    for result in results.iter() {
+        assert!(result.is_ok());
+    }
+
+    // Each learner must have a progress record
+    assert_eq!(client.get_progress(&learner_a, &id), 0);
+    assert_eq!(client.get_progress(&learner_b, &id), 0);
+    assert_eq!(client.get_progress(&learner_c, &id), 0);
+}
+
+#[test]
+fn test_enroll_many_partial_failure() {
+    let (env, client) = setup();
+    let (admin, _, id) = setup_with_course(&env, &client);
+
+    let learner_a = Address::generate(&env);
+    let learner_b = Address::generate(&env);
+
+    // Pre-enroll learner_b manually
+    client.enroll(&learner_b, &id);
+
+    let learners = vec![&env, learner_a.clone(), learner_b.clone()];
+    let results = client.enroll_many(&admin, &learners, &id);
+
+    // learner_a succeeds, learner_b fails with AlreadyExists
+    assert_eq!(results.len(), 2);
+    assert!(results.get(0).unwrap().is_ok());
+    assert!(results.get(1).unwrap().is_err());
+}
+
+#[test]
+fn test_enroll_many_nonexistent_course_all_fail() {
+    let (env, client) = setup();
+    let admin = Address::generate(&env);
+    client.initialize(&admin);
+
+    let learner_a = Address::generate(&env);
+    let learner_b = Address::generate(&env);
+
+    let learners = vec![&env, learner_a, learner_b];
+    let results = client.enroll_many(&admin, &learners, &99);
+
+    // All must fail with NotFound
+    assert_eq!(results.len(), 2);
+    for result in results.iter() {
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn test_enroll_many_inactive_course_all_fail() {
+    let (env, client) = setup();
+    let (admin, _, id) = setup_with_course(&env, &client);
+
+    // Deactivate the course
+    client.set_course_status(&admin, &id, &false);
+
+    let learner_a = Address::generate(&env);
+    let learner_b = Address::generate(&env);
+
+    let learners = vec![&env, learner_a, learner_b];
+    let results = client.enroll_many(&admin, &learners, &id);
+
+    // All must fail with ContractPaused
+    assert_eq!(results.len(), 2);
+    for result in results.iter() {
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+#[should_panic(expected = "Unauthorized: Caller is not the protocol admin")]
+fn test_enroll_many_unauthorized_panics() {
+    let (env, client) = setup();
+    let (_, _, id) = setup_with_course(&env, &client);
+    let fake_admin = Address::generate(&env);
+    let learner = Address::generate(&env);
+
+    let learners = vec![&env, learner];
+    client.enroll_many(&fake_admin, &learners, &id);
+}
+
+#[test]
+fn test_enroll_many_emits_events() {
+    let (env, client) = setup();
+    let (admin, _, id) = setup_with_course(&env, &client);
+
+    let learner_a = Address::generate(&env);
+    let learner_b = Address::generate(&env);
+
+    let learners = vec![&env, learner_a, learner_b];
+    client.enroll_many(&admin, &learners, &id);
+
+    // One Enrolled event per learner
+    assert_eq!(env.events().all().len(), 2);
+}
+
+#[test]
+fn test_enroll_many_100_learners() {
+    let (env, client) = setup();
+    let (admin, _, id) = setup_with_course(&env, &client);
+
+    let mut learners = vec![&env];
+    for _ in 0..100 {
+        learners.push_back(Address::generate(&env));
+    }
+
+    let results = client.enroll_many(&admin, &learners, &id);
+
+    assert_eq!(results.len(), 100);
+    let success_count = results.iter().filter(|r| r.is_ok()).count();
+    assert_eq!(success_count, 100);
 }
 
 // ── get_progress ─────────────────────────────────────────────────────────────

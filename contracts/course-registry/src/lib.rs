@@ -1,5 +1,7 @@
 #![no_std]
 
+use soroban_sdk::{contract, contractevent, contractimpl, vec, Address, BytesN, Env, Vec};
+
 use contracts_common::errors::ContractError;
 
 /// Schema version stored in instance storage.
@@ -22,7 +24,6 @@ pub const BASE_REWARD_AMOUNT: i128 = 10_0000000;
 // Crate overview — manages the lifecycle of on-chain courses,
 // their progress records, course completion mint of soulbound
 // badges, and RewardPool payout triggering.
-use soroban_sdk::{contract, contractevent, contractimpl, Address, BytesN, Env};
 
 pub mod types;
 use types::{Course, DataKey};
@@ -90,6 +91,14 @@ pub struct ContractUpgraded {
     #[topic]
     pub admin: Address,
     pub new_wasm_hash: BytesN<32>,
+}
+
+#[contractevent]
+pub struct Enrolled {
+    #[topic]
+    pub learner: Address,
+    #[topic]
+    pub course_id: u32,
 }
 
 #[contractimpl]
@@ -268,6 +277,75 @@ impl CourseRegistry {
         );
 
         env.storage().persistent().set(&progress_key, &0u32);
+
+        Enrolled {
+            learner,
+            course_id: id,
+        }
+        .publish(&env);
+    }
+
+    /// Batch-enrolls multiple learners into a course. Only callable by the
+    /// Protocol Admin (cohort enrollment pattern). Does not abort on partial
+    /// failure — returns a vec of results so callers can inspect which
+    /// enrollments succeeded and which failed.
+    ///
+    /// # Returns
+    /// `Vec<Result<Address, ContractError>>` — `Ok(learner)` for each
+    /// successfully enrolled learner, `Err(ContractError)` for each failure.
+    pub fn enroll_many(env: Env, admin: Address, learners: Vec<Address>, id: u32) -> Vec<Result<Address, ContractError>> {
+        admin.require_auth();
+
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .expect("Contract not initialized");
+        assert!(
+            admin == stored_admin,
+            "Unauthorized: Caller is not the protocol admin"
+        );
+
+        let course: Course = match env
+            .storage()
+            .persistent()
+            .get(&DataKey::Course(id))
+        {
+            Some(c) => c,
+            None => {
+                let mut results = vec![&env];
+                for learner in learners.iter() {
+                    results.push_back(Err(ContractError::NotFound));
+                }
+                return results;
+            }
+        };
+
+        if !course.active {
+            let mut results = vec![&env];
+            for learner in learners.iter() {
+                results.push_back(Err(ContractError::ContractPaused));
+            }
+            return results;
+        }
+
+        let mut results = vec![&env];
+        for learner in learners.iter() {
+            let progress_key = DataKey::Progress(learner.clone(), id);
+            if env.storage().persistent().has(&progress_key) {
+                results.push_back(Err(ContractError::AlreadyExists));
+            } else {
+                env.storage().persistent().set(&progress_key, &0u32);
+                Enrolled {
+                    learner: learner.clone(),
+                    course_id: id,
+                }
+                .publish(&env);
+                results.push_back(Ok(learner.clone()));
+            }
+        }
+
+        results
     }
 
     /// Helper to check the current total number of courses.
